@@ -45,8 +45,75 @@ def heading_chunks(page: dict, max_chars: int = 2000) -> list[dict]:
         most ~max_chars, each piece keeping the same breadcrumb.
       * Chunk text = breadcrumb + "\\n\\n" + body. Use _chunk() to build the dict.
     """
-    # Part 2 — TODO: walk the lines, track the heading path, flush a chunk per section
-    raise NotImplementedError("TODO(Part 2): walk the lines, track the heading path, flush a chunk per section")
+    chunks: list[dict] = []
+    path: list[tuple[int, str]] = []
+    section_lines: list[str] = []
+    in_code = False
+
+    def flush() -> None:
+        body = "\n".join(section_lines).strip()
+        if not body:
+            return
+        breadcrumb = " > ".join([page["title"]] + [title for _, title in path])
+
+        # A blank line inside a code fence belongs to that same paragraph.
+        paragraphs: list[str] = []
+        lines: list[str] = []
+        fenced = False
+        for line in body.splitlines():
+            if not fenced and not line.strip():
+                if lines:
+                    paragraphs.append("\n".join(lines).strip())
+                    lines = []
+                continue
+            lines.append(line)
+            if _FENCE.match(line.strip()):
+                fenced = not fenced
+        if lines:
+            paragraphs.append("\n".join(lines).strip())
+
+        pieces: list[str] = []
+        for paragraph in paragraphs:
+            if "```" in paragraph:
+                pieces.append(paragraph)  # Keep a fenced code block together.
+                continue
+            while len(paragraph) > max_chars:
+                cut = max(paragraph.rfind(" ", 0, max_chars + 1),
+                          paragraph.rfind("\n", 0, max_chars + 1))
+                cut = cut if cut > 0 else max_chars
+                pieces.append(paragraph[:cut].strip())
+                paragraph = paragraph[cut:].strip()
+            if paragraph:
+                pieces.append(paragraph)
+
+        piece = ""
+        for paragraph in pieces:
+            if piece and len(piece) + 2 + len(paragraph) > max_chars:
+                chunks.append(_chunk(page, len(chunks), breadcrumb, f"{breadcrumb}\n\n{piece}"))
+                piece = ""
+            piece = f"{piece}\n\n{paragraph}" if piece else paragraph
+        if piece:
+            chunks.append(_chunk(page, len(chunks), breadcrumb, f"{breadcrumb}\n\n{piece}"))
+
+    for line in page["markdown"].splitlines():
+        if _FENCE.match(line.strip()):
+            in_code = not in_code
+            section_lines.append(line)
+            continue
+        heading = _HEADING.match(line) if not in_code else None
+        if heading:
+            flush()
+            section_lines = []
+            level, title = len(heading.group(1)), heading.group(2).strip()
+            if level == 1:
+                path = []
+            else:
+                path = [(n, name) for n, name in path if n < level]
+                path.append((level, title))
+        else:
+            section_lines.append(line)
+    flush()
+    return chunks
 
 
 def _chunk(page: dict, i: int, breadcrumb: str, text: str) -> dict:
